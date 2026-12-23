@@ -1,0 +1,288 @@
+package com.sketti.afkdaeyalthelper;
+
+import com.google.inject.Provides;
+import java.util.HashSet;
+import java.util.Set;
+import javax.inject.Inject;
+import net.runelite.api.Client;
+import net.runelite.api.GameObject;
+import net.runelite.api.GameState;
+import net.runelite.api.Skill;
+import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.GameObjectDespawned;
+import net.runelite.api.events.GameObjectSpawned;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.MenuOptionClicked;
+import net.runelite.api.events.StatChanged;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.ui.overlay.OverlayManager;
+
+/**
+ * AFK helper for daeyalt essence mining (Darkmeyer basement, 3 rocks, only one active at a
+ * time). Blacks out the screen while you're mining; pauses (dim off) the instant you click
+ * something other than the active rock, or the rock you're on actually moves. Dim only comes
+ * back on once a real Mining XP gain confirms you're mining again -- a fresh click alone
+ * doesn't resume it.
+ *
+ * The active rock spawns fresh (object id 39095) wherever it's currently active, and stays
+ * for a guaranteed 92 ticks before it can move at any tick up to tick 110.
+ */
+@PluginDescriptor(
+	name = "AFK Daeyalt Helper",
+	description = "Blacks out the screen while mining daeyalt essence, pauses on click-away or the rock moving",
+	tags = {"afk", "mining", "daeyalt", "darkmeyer", "morytania", "overlay", "timer"}
+)
+public class AfkDaeyaltHelperPlugin extends Plugin
+{
+	private static final int ACTIVE_ID = 39095; // DAEYALT_STONE_TOP_ACTIVE
+	private static final Set<Integer> ROCK_IDS = new HashSet<>();
+	static
+	{
+		ROCK_IDS.add(39094); // DAEYALT_STONE_TOP
+		ROCK_IDS.add(ACTIVE_ID);
+		ROCK_IDS.add(39096); // DAEYALT_STONE_BASE
+		ROCK_IDS.add(39097); // DAEYALT_STONE_MID
+	}
+
+	private static final String MINE_OPTION = "Mine";
+	private static final double TICK_SECONDS = 0.6;
+	static final int MAX_MOVE_TICK = 110; // guaranteed to have moved by this tick (guaranteed active for the first 92)
+
+	private static final int ARRIVE_RADIUS = 2;
+	private static final int DEPART_RADIUS = 8;
+	private static final int MAX_TRAVEL_TICKS = 50; // ~30s grace to walk to a clicked-but-distant rock
+
+	enum State
+	{
+		IDLE,
+		MINING,
+		PAUSED
+	}
+
+	@Inject
+	private Client client;
+
+	@Inject
+	private AfkDaeyaltHelperConfig config;
+
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private AfkDaeyaltHelperOverlay overlay;
+
+	private State state = State.IDLE;
+	private WorldPoint trackedLocation;
+	private int activationTicksElapsed;
+	private int ticksSincePaused;
+	private int lastMiningXp = -1;
+	private boolean hasArrived;
+
+	// Ground truth for the rock's own cycle, independent of the player's mining state.
+	private GameObject activeRock;
+	private int activeRockSpawnTick = -1;
+
+	@Provides
+	AfkDaeyaltHelperConfig provideConfig(ConfigManager configManager)
+	{
+		return configManager.getConfig(AfkDaeyaltHelperConfig.class);
+	}
+
+	@Override
+	protected void startUp()
+	{
+		overlayManager.add(overlay);
+		reset();
+	}
+
+	@Override
+	protected void shutDown()
+	{
+		overlayManager.remove(overlay);
+		reset();
+	}
+
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged event)
+	{
+		if (event.getGameState() != GameState.LOGGED_IN)
+		{
+			reset();
+			activeRock = null;
+			activeRockSpawnTick = -1;
+		}
+	}
+
+	@Subscribe
+	public void onGameObjectSpawned(GameObjectSpawned event)
+	{
+		if (event.getGameObject().getId() == ACTIVE_ID)
+		{
+			activeRock = event.getGameObject();
+			activeRockSpawnTick = client.getTickCount();
+		}
+	}
+
+	@Subscribe
+	public void onGameObjectDespawned(GameObjectDespawned event)
+	{
+		if (activeRock == null || event.getGameObject() != activeRock)
+		{
+			return;
+		}
+		// There's only ever one active rock at a time, so it despawning while we're mining
+		// means it just moved -- no need to double-check it's "the same" location.
+		if (state == State.MINING)
+		{
+			state = State.PAUSED;
+			ticksSincePaused = 0;
+		}
+		activeRock = null;
+		activeRockSpawnTick = -1;
+	}
+
+	@Subscribe
+	public void onMenuOptionClicked(MenuOptionClicked event)
+	{
+		if (!config.enabled())
+		{
+			return;
+		}
+		if (MINE_OPTION.equalsIgnoreCase(event.getMenuOption()) && ROCK_IDS.contains(event.getId()))
+		{
+			int worldX = client.getTopLevelWorldView().getBaseX() + event.getParam0();
+			int worldY = client.getTopLevelWorldView().getBaseY() + event.getParam1();
+			int plane = client.getTopLevelWorldView().getPlane();
+			trackedLocation = new WorldPoint(worldX, worldY, plane);
+
+			if (state == State.IDLE)
+			{
+				activationTicksElapsed = 0;
+				hasArrived = false;
+				lastMiningXp = client.getSkillExperience(Skill.MINING);
+				state = State.MINING;
+			}
+			// Already MINING or PAUSED: just retarget. Resuming from PAUSED still needs a real
+			// XP gain, not just a click -- see onStatChanged.
+			return;
+		}
+
+		// Clicked something else entirely.
+		if (state == State.MINING)
+		{
+			state = State.PAUSED;
+			ticksSincePaused = 0;
+		}
+	}
+
+	@Subscribe
+	public void onStatChanged(StatChanged event)
+	{
+		if (event.getSkill() != Skill.MINING)
+		{
+			return;
+		}
+		int xp = event.getXp();
+		if (lastMiningXp >= 0 && xp > lastMiningXp && state == State.PAUSED)
+		{
+			activationTicksElapsed = 0;
+			state = State.MINING;
+		}
+		lastMiningXp = xp;
+	}
+
+	@Subscribe
+	public void onGameTick(GameTick tick)
+	{
+		if (!config.enabled() || state == State.IDLE)
+		{
+			return;
+		}
+
+		if (state == State.MINING)
+		{
+			activationTicksElapsed++;
+			if (steppedAway())
+			{
+				state = State.PAUSED;
+				ticksSincePaused = 0;
+			}
+			return;
+		}
+
+		ticksSincePaused++;
+		if (ticksSincePaused * TICK_SECONDS >= config.hideDelay())
+		{
+			reset();
+		}
+	}
+
+	/**
+	 * Clicking "Mine" auto-walks the player to the rock first, so they can be several tiles
+	 * away for a few ticks right after the click -- that's not "stepped away" yet. Only once
+	 * they've actually arrived does moving back off the rock count, so walking there doesn't
+	 * immediately re-pause itself. This also catches movement that never fires a menu click
+	 * (keybinds, minimap drags), which a click-only check would miss entirely.
+	 */
+	private boolean steppedAway()
+	{
+		if (client.getLocalPlayer() == null || trackedLocation == null)
+		{
+			return false;
+		}
+		int distance = client.getLocalPlayer().getWorldLocation().distanceTo(trackedLocation);
+		if (distance <= ARRIVE_RADIUS)
+		{
+			hasArrived = true;
+		}
+		if (hasArrived)
+		{
+			return distance > DEPART_RADIUS;
+		}
+		return activationTicksElapsed > MAX_TRAVEL_TICKS;
+	}
+
+	private void reset()
+	{
+		state = State.IDLE;
+		trackedLocation = null;
+		activationTicksElapsed = 0;
+		ticksSincePaused = 0;
+		lastMiningXp = -1;
+		hasArrived = false;
+	}
+
+	boolean overlayActive()
+	{
+		return config.enabled() && state == State.MINING && activationTicksElapsed * TICK_SECONDS >= config.activationDelay();
+	}
+
+	/** Ticks since the currently-active rock spawned, or 0 if we haven't observed its spawn (e.g. it was already active when you arrived). */
+	int ticksSinceActiveSpawn()
+	{
+		if (activeRock == null || activeRockSpawnTick < 0)
+		{
+			return 0;
+		}
+		return Math.max(0, client.getTickCount() - activeRockSpawnTick);
+	}
+
+	int ticksRemaining()
+	{
+		return Math.max(0, MAX_MOVE_TICK - ticksSinceActiveSpawn());
+	}
+
+	double tickCycleFraction()
+	{
+		return Math.min(1.0, ticksSinceActiveSpawn() / (double) MAX_MOVE_TICK);
+	}
+
+	static double tickSeconds()
+	{
+		return TICK_SECONDS;
+	}
+}
