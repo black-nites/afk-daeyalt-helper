@@ -193,10 +193,17 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 			return;
 		}
 		int xp = event.getXp();
-		if (lastMiningXp >= 0 && xp > lastMiningXp && state == State.PAUSED)
+		if (lastMiningXp >= 0 && xp > lastMiningXp)
 		{
-			activationTicksElapsed = 0;
-			state = State.MINING;
+			// A real gather landing is unambiguous proof of arrival -- the exact tile distance to
+			// the clicked coordinate doesn't matter once this fires, so the travel-timeout can't
+			// misfire on someone who's standing a normal few tiles off and genuinely mining.
+			hasArrived = true;
+			if (state == State.PAUSED)
+			{
+				activationTicksElapsed = 0;
+				state = State.MINING;
+			}
 		}
 		lastMiningXp = xp;
 	}
