@@ -7,7 +7,6 @@ import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
-import net.runelite.api.ObjectComposition;
 import net.runelite.api.Skill;
 import net.runelite.api.Tile;
 import net.runelite.api.WorldView;
@@ -251,31 +250,12 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		}
 		for (GameObject obj : tile.getGameObjects())
 		{
-			if (obj != null && resolvedId(obj.getId()) == ACTIVE_ID)
+			if (obj != null && obj.getId() == ACTIVE_ID)
 			{
 				return false;
 			}
 		}
 		return true;
-	}
-
-	/** The object's currently active composition id, resolving a varbit/varp-driven impostor swap if it has one. */
-	private int resolvedId(int rawId)
-	{
-		ObjectComposition comp = client.getObjectDefinition(rawId);
-		if (comp == null)
-		{
-			return rawId;
-		}
-		if (comp.getImpostorIds() != null)
-		{
-			ObjectComposition impostor = comp.getImpostor();
-			if (impostor != null)
-			{
-				return impostor.getId();
-			}
-		}
-		return comp.getId();
 	}
 
 	/**
