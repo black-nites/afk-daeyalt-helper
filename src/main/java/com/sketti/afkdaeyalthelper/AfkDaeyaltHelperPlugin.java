@@ -7,7 +7,10 @@ import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
+import net.runelite.api.ObjectComposition;
 import net.runelite.api.Skill;
+import net.runelite.api.Tile;
+import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.GameObjectDespawned;
 import net.runelite.api.events.GameObjectSpawned;
@@ -130,20 +133,9 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 	@Subscribe
 	public void onGameObjectDespawned(GameObjectDespawned event)
 	{
-		GameObject obj = event.getGameObject();
-		if (obj.getId() != ACTIVE_ID)
-		{
-			return;
-		}
-		// Compare against this event's own object, not the shared activeRock field -- a new
-		// rock's spawn can fire before this despawn in the same tick and already reassign it,
-		// which would otherwise make this despawn look like a stale/unrelated one and get skipped.
-		if (state == State.MINING && trackedLocation != null && trackedLocation.equals(obj.getWorldLocation()))
-		{
-			state = State.PAUSED;
-			ticksSincePaused = 0;
-		}
-		if (activeRock == obj)
+		// Only used for the display estimate's spawn-tick bookkeeping now -- the actual pause
+		// trigger is the per-tick tile check below, which can't miss regardless of event order.
+		if (activeRock == event.getGameObject())
 		{
 			activeRock = null;
 			activeRockSpawnTick = -1;
@@ -211,7 +203,7 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		if (state == State.MINING)
 		{
 			activationTicksElapsed++;
-			if (steppedAway())
+			if (steppedAway() || isTrackedTileInactive())
 			{
 				state = State.PAUSED;
 				ticksSincePaused = 0;
@@ -224,6 +216,66 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		{
 			reset();
 		}
+	}
+
+	/**
+	 * Reads the specific tile you're mining fresh every tick, rather than trusting a
+	 * separately-tracked "which rock is active" reference -- that reference can be stale if a
+	 * new rock's spawn event and this one's despawn fire in an unexpected order, or if there's
+	 * no despawn event at all. This can't miss: it just asks "is id 39095 still here right now."
+	 */
+	private boolean isTrackedTileInactive()
+	{
+		if (trackedLocation == null)
+		{
+			return false;
+		}
+		WorldView wv = client.getTopLevelWorldView();
+		if (wv == null || wv.getScene() == null)
+		{
+			return false;
+		}
+		Tile[][][] tiles = wv.getScene().getTiles();
+		int plane = trackedLocation.getPlane();
+		int sceneX = trackedLocation.getX() - wv.getBaseX();
+		int sceneY = trackedLocation.getY() - wv.getBaseY();
+		if (plane < 0 || plane >= tiles.length || sceneX < 0 || sceneX >= tiles[plane].length
+			|| sceneY < 0 || sceneY >= tiles[plane][sceneX].length)
+		{
+			return false;
+		}
+		Tile tile = tiles[plane][sceneX][sceneY];
+		if (tile == null || tile.getGameObjects() == null)
+		{
+			return false;
+		}
+		for (GameObject obj : tile.getGameObjects())
+		{
+			if (obj != null && resolvedId(obj.getId()) == ACTIVE_ID)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The object's currently active composition id, resolving a varbit/varp-driven impostor swap if it has one. */
+	private int resolvedId(int rawId)
+	{
+		ObjectComposition comp = client.getObjectDefinition(rawId);
+		if (comp == null)
+		{
+			return rawId;
+		}
+		if (comp.getImpostorIds() != null)
+		{
+			ObjectComposition impostor = comp.getImpostor();
+			if (impostor != null)
+			{
+				return impostor.getId();
+			}
+		}
+		return comp.getId();
 	}
 
 	/**
