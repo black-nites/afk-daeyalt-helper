@@ -167,12 +167,22 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 			return;
 		}
 
-		// Clicked something else entirely.
-		if (state == State.MINING)
+		// Only a real world interaction (walking, or acting on another object/NPC/player/ground
+		// item) counts as leaving the rock. UI navigation -- tabs, inventory, the special attack
+		// orb, prayers, settings -- doesn't move the player or interrupt mining, so it shouldn't
+		// pause either.
+		if (state == State.MINING && isWorldInteraction(event))
 		{
 			state = State.PAUSED;
 			ticksSincePaused = 0;
 		}
+	}
+
+	private static boolean isWorldInteraction(MenuOptionClicked event)
+	{
+		String name = event.getMenuAction().name();
+		return name.equals("WALK") || name.startsWith("GAME_OBJECT_") || name.startsWith("NPC_")
+			|| name.startsWith("PLAYER_") || name.startsWith("GROUND_ITEM_");
 	}
 
 	@Subscribe
