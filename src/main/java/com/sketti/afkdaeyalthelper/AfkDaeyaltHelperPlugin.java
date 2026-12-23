@@ -130,19 +130,24 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 	@Subscribe
 	public void onGameObjectDespawned(GameObjectDespawned event)
 	{
-		if (activeRock == null || event.getGameObject() != activeRock)
+		GameObject obj = event.getGameObject();
+		if (obj.getId() != ACTIVE_ID)
 		{
 			return;
 		}
-		// There's only ever one active rock at a time, so it despawning while we're mining
-		// means it just moved -- no need to double-check it's "the same" location.
-		if (state == State.MINING)
+		// Compare against this event's own object, not the shared activeRock field -- a new
+		// rock's spawn can fire before this despawn in the same tick and already reassign it,
+		// which would otherwise make this despawn look like a stale/unrelated one and get skipped.
+		if (state == State.MINING && trackedLocation != null && trackedLocation.equals(obj.getWorldLocation()))
 		{
 			state = State.PAUSED;
 			ticksSincePaused = 0;
 		}
-		activeRock = null;
-		activeRockSpawnTick = -1;
+		if (activeRock == obj)
+		{
+			activeRock = null;
+			activeRockSpawnTick = -1;
+		}
 	}
 
 	@Subscribe
