@@ -41,6 +41,12 @@ class AfkDaeyaltHelperOverlay extends Overlay
 		int remainingTicks = plugin.ticksRemaining();
 		double remainingSeconds = remainingTicks * AfkDaeyaltHelperPlugin.tickSeconds();
 		boolean flashing = config.enableFlash() && remainingSeconds <= config.flashThreshold();
+		// Critical and overdue are escalating stretches of the same alert (yellow -> red ->
+		// overdue), not independent triggers -- neither fires once flashing itself is off.
+		boolean critical = flashing && remainingSeconds <= config.criticalThreshold();
+		// Negative means the countdown has passed the guaranteed floor -- the real move window is
+		// now open and the rock could move at any moment.
+		boolean overdue = flashing && remainingSeconds < 0;
 
 		Color overlayColor = config.overlayColor();
 		g.setColor(new Color(overlayColor.getRed(), overlayColor.getGreen(), overlayColor.getBlue(), config.overlayOpacity()));
@@ -53,7 +59,7 @@ class AfkDaeyaltHelperOverlay extends Overlay
 		if (config.displayMode() != AfkDaeyaltHelperConfig.DisplayMode.NONE)
 		{
 			String text = statusText(remainingTicks, remainingSeconds);
-			Color textColor = flashing ? config.flashColor() : config.fontColor();
+			Color textColor = alertColor(flashing, critical, overdue, config.fontColor());
 			g.setColor(textColor);
 			int x = (size.width - fm.stringWidth(text)) / 2;
 			g.drawString(text, x, pieTop);
@@ -62,14 +68,14 @@ class AfkDaeyaltHelperOverlay extends Overlay
 
 		if (config.showTickPie())
 		{
-			drawTickPie(g, size, pieTop, flashing);
+			drawTickPie(g, size, pieTop, flashing, critical, overdue);
 		}
 
 		return size;
 	}
 
 	/** Pie fills clockwise from 12 o'clock toward the guaranteed move deadline. */
-	private void drawTickPie(Graphics2D g, Dimension size, int top, boolean flashing)
+	private void drawTickPie(Graphics2D g, Dimension size, int top, boolean flashing, boolean critical, boolean overdue)
 	{
 		int d = config.tickPieSize();
 		int px = (size.width - d) / 2;
@@ -78,8 +84,26 @@ class AfkDaeyaltHelperOverlay extends Overlay
 		g.setColor(new Color(255, 255, 255, 60));
 		g.draw(new Ellipse2D.Double(px, top, d, d));
 
-		g.setColor(flashing ? config.flashColor() : config.tickPieColor());
+		g.setColor(alertColor(flashing, critical, overdue, config.tickPieColor()));
 		g.fill(new Arc2D.Double(px, top, d, d, 90, -360 * fraction, Arc2D.PIE));
+	}
+
+	/** Escalating order: overdue (past the guaranteed floor) > critical (final seconds) > flashing > the given default. */
+	private Color alertColor(boolean flashing, boolean critical, boolean overdue, Color defaultColor)
+	{
+		if (overdue)
+		{
+			return config.overdueColor();
+		}
+		if (critical)
+		{
+			return config.criticalColor();
+		}
+		if (flashing)
+		{
+			return config.flashColor();
+		}
+		return defaultColor;
 	}
 
 	private String statusText(int remainingTicks, double remainingSeconds)

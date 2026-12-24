@@ -212,6 +212,43 @@ public interface AfkDaeyaltHelperConfig extends Config
 		return Color.YELLOW;
 	}
 
+	@Range(min = 0, max = 10)
+	@ConfigItem(
+		position = 3,
+		keyName = "criticalThreshold",
+		name = "Critical Threshold (seconds)",
+		description = "Switch to the critical color this many seconds before the rock is guaranteed to have moved",
+		section = FlashSettings
+	)
+	default int criticalThreshold()
+	{
+		return 1;
+	}
+
+	@ConfigItem(
+		position = 4,
+		keyName = "criticalColor",
+		name = "Critical Color",
+		description = "Color to flash in the final seconds of the move window, after the flash color",
+		section = FlashSettings
+	)
+	default Color criticalColor()
+	{
+		return Color.RED;
+	}
+
+	@ConfigItem(
+		position = 5,
+		keyName = "overdueColor",
+		name = "Overdue Color",
+		description = "Color once the countdown passes 0:00 -- the rock is now guaranteed to be able to move at any moment",
+		section = FlashSettings
+	)
+	default Color overdueColor()
+	{
+		return Color.MAGENTA;
+	}
+
 	@ConfigSection(
 		name = "Timing",
 		description = "Configure overlay timing",
