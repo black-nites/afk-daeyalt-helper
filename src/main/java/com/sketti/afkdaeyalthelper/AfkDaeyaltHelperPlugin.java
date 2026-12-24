@@ -1,16 +1,19 @@
 package com.sketti.afkdaeyalthelper;
 
 import com.google.inject.Provides;
+import java.lang.reflect.Field;
 import java.util.HashSet;
 import java.util.Set;
 import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
+import net.runelite.api.Player;
 import net.runelite.api.Skill;
 import net.runelite.api.Tile;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.events.GameObjectDespawned;
 import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameStateChanged;
@@ -26,9 +29,10 @@ import net.runelite.client.ui.overlay.OverlayManager;
 /**
  * AFK helper for daeyalt essence mining (Darkmeyer basement, 3 rocks, only one active at a
  * time). Blacks out the screen while you're mining; pauses (dim off) the instant you click
- * something other than the active rock, or the rock you're on actually moves. Dim only comes
- * back on once a real Mining XP gain confirms you're mining again -- a fresh click alone
- * doesn't resume it.
+ * something other than the active rock, the rock you're on actually moves, or you simply stop
+ * performing the mining animation (and gaining XP) for several seconds without any of those --
+ * e.g. equipping an item from the inventory. Dim only comes back on once a real Mining XP gain
+ * confirms you're mining again -- a fresh click alone doesn't resume it.
  *
  * The active rock spawns fresh (object id 39095) wherever it's currently active, and stays
  * for a guaranteed 92 ticks before it can move at any tick up to tick 110.
@@ -58,6 +62,41 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 	private static final int DEPART_RADIUS = 8;
 	private static final int MAX_TRAVEL_TICKS = 50; // ~30s grace to walk to a clicked-but-distant rock
 
+	// Clicking a different object/NPC and the tile actually going inactive are both covered above,
+	// but neither one catches "stopped mining without doing anything that counts as a click-away" --
+	// e.g. equipping an item from the inventory interrupts the mining animation without touching the
+	// world or the tracked tile. No real mining animation (and no XP) for this long is the generic
+	// backstop for that whole class of case.
+	private static final int NO_ACTIVITY_TICKS = 12; // ~7.2s
+
+	/**
+	 * Every "HUMAN_MINING_*PICKAXE*" animation id the client actually defines, pulled by reflection
+	 * from the real AnimationID.gameval constants instead of hand-copied -- covers every pickaxe
+	 * tier/cosmetic variant without guessing which ones exist.
+	 */
+	private static final Set<Integer> MINING_ANIMATION_IDS = buildMiningAnimationIds();
+
+	private static Set<Integer> buildMiningAnimationIds()
+	{
+		Set<Integer> ids = new HashSet<>();
+		for (Field field : AnimationID.class.getFields())
+		{
+			String name = field.getName();
+			if (name.startsWith("HUMAN_MINING_") && name.contains("PICKAXE"))
+			{
+				try
+				{
+					ids.add(field.getInt(null));
+				}
+				catch (IllegalAccessException ignored)
+				{
+					// Unreachable -- these are all public static final int fields.
+				}
+			}
+		}
+		return ids;
+	}
+
 	enum State
 	{
 		IDLE,
@@ -83,6 +122,7 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 	private int ticksSincePaused;
 	private int lastMiningXp = -1;
 	private boolean hasArrived;
+	private int ticksSinceActivity;
 
 	// Ground truth for the rock's own cycle, independent of the player's mining state.
 	private GameObject activeRock;
@@ -160,6 +200,7 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 				activationTicksElapsed = 0;
 				hasArrived = false;
 				lastMiningXp = client.getSkillExperience(Skill.MINING);
+				ticksSinceActivity = 0;
 				state = State.MINING;
 			}
 			// Already MINING or PAUSED: just retarget. Resuming from PAUSED still needs a real
@@ -176,6 +217,13 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 			state = State.PAUSED;
 			ticksSincePaused = 0;
 		}
+	}
+
+	/** Is the player's current animation a real pickaxe-mining swing, not just standing/idling? */
+	private boolean isPlayingMiningAnimation()
+	{
+		Player localPlayer = client.getLocalPlayer();
+		return localPlayer != null && MINING_ANIMATION_IDS.contains(localPlayer.getAnimation());
 	}
 
 	private static boolean isWorldInteraction(MenuOptionClicked event)
@@ -199,6 +247,7 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 			// the clicked coordinate doesn't matter once this fires, so the travel-timeout can't
 			// misfire on someone who's standing a normal few tiles off and genuinely mining.
 			hasArrived = true;
+			ticksSinceActivity = 0;
 			if (state == State.PAUSED)
 			{
 				activationTicksElapsed = 0;
@@ -219,7 +268,15 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		if (state == State.MINING)
 		{
 			activationTicksElapsed++;
-			if (steppedAway() || isTrackedTileInactive())
+			if (isPlayingMiningAnimation())
+			{
+				ticksSinceActivity = 0;
+			}
+			else
+			{
+				ticksSinceActivity++;
+			}
+			if (steppedAway() || isTrackedTileInactive() || ticksSinceActivity >= NO_ACTIVITY_TICKS)
 			{
 				state = State.PAUSED;
 				ticksSincePaused = 0;
@@ -308,6 +365,7 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		ticksSincePaused = 0;
 		lastMiningXp = -1;
 		hasArrived = false;
+		ticksSinceActivity = 0;
 	}
 
 	boolean overlayActive()
