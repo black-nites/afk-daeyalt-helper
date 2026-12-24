@@ -268,6 +268,7 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		if (state == State.MINING)
 		{
 			activationTicksElapsed++;
+			boolean away = steppedAway(); // also updates hasArrived as a side effect
 			if (isPlayingMiningAnimation())
 			{
 				ticksSinceActivity = 0;
@@ -276,7 +277,11 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 			{
 				ticksSinceActivity++;
 			}
-			if (steppedAway() || isTrackedTileInactive() || ticksSinceActivity >= NO_ACTIVITY_TICKS)
+			// Only count no-animation time against the player once they've actually arrived --
+			// walking over has no mining animation either, and that's already covered by
+			// steppedAway()'s own (much longer) travel-timeout grace.
+			boolean idleTooLong = hasArrived && ticksSinceActivity >= NO_ACTIVITY_TICKS;
+			if (away || isTrackedTileInactive() || idleTooLong)
 			{
 				state = State.PAUSED;
 				ticksSincePaused = 0;
