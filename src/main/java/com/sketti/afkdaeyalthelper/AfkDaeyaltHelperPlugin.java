@@ -56,7 +56,9 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 
 	private static final String MINE_OPTION = "Mine";
 	private static final double TICK_SECONDS = 0.6;
-	static final int MAX_MOVE_TICK = 110; // guaranteed to have moved by this tick (guaranteed active for the first 92)
+	// Guaranteed active for at least 92 ticks, then can move at any tick up to 110 at the latest.
+	// 92 is the only point in that window we actually know for certain.
+	static final int MIN_MOVE_TICK = 92;
 
 	private static final int ARRIVE_RADIUS = 2;
 	private static final int DEPART_RADIUS = 8;
@@ -388,21 +390,23 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		return Math.max(0, client.getTickCount() - activeRockSpawnTick);
 	}
 
-	// The real move point is random anywhere in the 92-110 tick window, not fixed at 110 -- counting
-	// down to the guaranteed-latest tick means the real move routinely happens while this still
-	// reads several seconds "remaining". Shifting the countdown back by ~7s lands closer to a
-	// typical point in that window, and letting it run negative past 0:00 instead of freezing there
-	// is honest about it being an estimate rather than a promise.
-	private static final int EARLY_OFFSET_TICKS = 12; // ~7.2s
-
+	/**
+	 * Counts down to MIN_MOVE_TICK (92), the one point in the window we're actually guaranteed
+	 * about, so it's the honest maximum amount of AFK time to promise. Counting down to the
+	 * latest-possible tick (110) instead would routinely claim more guaranteed time than actually
+	 * exists, since the real move is random anywhere in the 18-tick window after 92 and often lands
+	 * well before 110. Once this reaches 0:00 the real window has opened and the rock could move at
+	 * any moment, so it keeps counting into negative time rather than freezing -- that's uncertainty
+	 * being shown honestly, not a bug.
+	 */
 	int ticksRemaining()
 	{
-		return MAX_MOVE_TICK - EARLY_OFFSET_TICKS - ticksSinceActiveSpawn();
+		return MIN_MOVE_TICK - ticksSinceActiveSpawn();
 	}
 
 	double tickCycleFraction()
 	{
-		return Math.min(1.0, ticksSinceActiveSpawn() / (double) MAX_MOVE_TICK);
+		return Math.min(1.0, ticksSinceActiveSpawn() / (double) MIN_MOVE_TICK);
 	}
 
 	static double tickSeconds()
