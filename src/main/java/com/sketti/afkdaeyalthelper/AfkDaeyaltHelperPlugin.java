@@ -388,9 +388,16 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 		return Math.max(0, client.getTickCount() - activeRockSpawnTick);
 	}
 
+	// The real move point is random anywhere in the 92-110 tick window, not fixed at 110 -- counting
+	// down to the guaranteed-latest tick means the real move routinely happens while this still
+	// reads several seconds "remaining". Shifting the countdown back by ~7s lands closer to a
+	// typical point in that window, and letting it run negative past 0:00 instead of freezing there
+	// is honest about it being an estimate rather than a promise.
+	private static final int EARLY_OFFSET_TICKS = 12; // ~7.2s
+
 	int ticksRemaining()
 	{
-		return Math.max(0, MAX_MOVE_TICK - ticksSinceActiveSpawn());
+		return MAX_MOVE_TICK - EARLY_OFFSET_TICKS - ticksSinceActiveSpawn();
 	}
 
 	double tickCycleFraction()

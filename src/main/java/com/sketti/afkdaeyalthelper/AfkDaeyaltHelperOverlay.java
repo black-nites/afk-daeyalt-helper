@@ -99,6 +99,8 @@ class AfkDaeyaltHelperOverlay extends Overlay
 	private static String format(double seconds)
 	{
 		int s = (int) Math.round(seconds);
-		return String.format("%d:%02d", s / 60, s % 60);
+		String sign = s < 0 ? "-" : "";
+		int abs = Math.abs(s);
+		return sign + String.format("%d:%02d", abs / 60, abs % 60);
 	}
 }
