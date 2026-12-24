@@ -237,18 +237,6 @@ public interface AfkDaeyaltHelperConfig extends Config
 		return Color.RED;
 	}
 
-	@ConfigItem(
-		position = 5,
-		keyName = "overdueColor",
-		name = "Overdue Color",
-		description = "Color once the countdown passes 0:00 -- the rock is now guaranteed to be able to move at any moment",
-		section = FlashSettings
-	)
-	default Color overdueColor()
-	{
-		return Color.MAGENTA;
-	}
-
 	@ConfigSection(
 		name = "Timing",
 		description = "Configure overlay timing",

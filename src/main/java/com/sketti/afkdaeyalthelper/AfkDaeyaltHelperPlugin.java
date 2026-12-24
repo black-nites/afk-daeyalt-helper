@@ -56,9 +56,7 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 
 	private static final String MINE_OPTION = "Mine";
 	private static final double TICK_SECONDS = 0.6;
-	// Guaranteed active for at least 92 ticks, then can move at any tick up to 110 at the latest.
-	// 92 is the only point in that window we actually know for certain.
-	static final int MIN_MOVE_TICK = 92;
+	static final int MAX_MOVE_TICK = 110; // guaranteed to have moved by this tick (guaranteed active for the first 92)
 
 	private static final int ARRIVE_RADIUS = 2;
 	private static final int DEPART_RADIUS = 8;
@@ -391,22 +389,24 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 	}
 
 	/**
-	 * Counts down to MIN_MOVE_TICK (92), the one point in the window we're actually guaranteed
-	 * about, so it's the honest maximum amount of AFK time to promise. Counting down to the
-	 * latest-possible tick (110) instead would routinely claim more guaranteed time than actually
-	 * exists, since the real move is random anywhere in the 18-tick window after 92 and often lands
-	 * well before 110. Once this reaches 0:00 the real window has opened and the rock could move at
-	 * any moment, so it keeps counting into negative time rather than freezing -- that's uncertainty
-	 * being shown honestly, not a bug.
+	 * Counts down linearly across the full 92-110 window to MAX_MOVE_TICK, matching the reference
+	 * "Daeyalt Essence Mine" plugin's own timer (verified against it as more accurate rock-to-rock)
+	 * rather than our own promise-only-the-guaranteed-floor estimate. The real despawn is random
+	 * somewhere in that window, so this can still read a small positive number at the moment the
+	 * rock actually moves -- but since isTrackedTileInactive() pauses (and hides the overlay)
+	 * instantly on the real despawn regardless of what this number says, it's purely informational
+	 * and never needs to go negative. Flash/critical coloring (driven by the existing Flash Alert
+	 * thresholds) is what signals "now in the uncertain part of the window", same as that
+	 * reference's green/yellow switch at tick 92.
 	 */
 	int ticksRemaining()
 	{
-		return MIN_MOVE_TICK - ticksSinceActiveSpawn();
+		return Math.max(0, MAX_MOVE_TICK - ticksSinceActiveSpawn());
 	}
 
 	double tickCycleFraction()
 	{
-		return Math.min(1.0, ticksSinceActiveSpawn() / (double) MIN_MOVE_TICK);
+		return Math.min(1.0, ticksSinceActiveSpawn() / (double) MAX_MOVE_TICK);
 	}
 
 	static double tickSeconds()
