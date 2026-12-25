@@ -70,8 +70,8 @@ public class AfkDaeyaltHelperPlugin extends Plugin
 
 	/**
 	 * Every "HUMAN_MINING_*PICKAXE*" animation id AnimationID.gameval defines (pickaxe tier,
-	 * cosmetic variant, wall-mining pose, etc.), listed explicitly -- plugin-hub plugins may not
-	 * use reflection, so this has to be a plain list instead of discovered at runtime.
+	 * cosmetic variant, wall-mining pose, etc.), listed explicitly as a plain list rather than
+	 * discovered at runtime, since plugin-hub plugins must not inspect classes dynamically.
 	 */
 	private static final Set<Integer> MINING_ANIMATION_IDS = Set.of(
 		AnimationID.HUMAN_MINING_DRAGON_PICKAXE_PRETTY_WALL, AnimationID.HUMAN_MINING_RUNE_PICKAXE, AnimationID.HUMAN_MINING_BRONZE_PICKAXE,
